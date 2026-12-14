@@ -803,13 +803,18 @@
         <h2>✨ Generador de Casos Inéditos con IA (Gemini)</h2>
         <button class="btn btn-sm" onclick="closeModal('modal-ai')">✖</button>
       </div>
-      <label class="field-label">Google Gemini API Key</label>
-      <input type="password" id="ai-key-input" class="input" placeholder="AIzaSy..." />
+      <div id="ai-proxy-notice" class="norm-box hidden" style="border-color:rgba(16,185,129,0.5); font-size:0.86rem; color:#a7f3d0;">
+        🟢 <strong>IA conectada automáticamente a través de tu Apps Script.</strong> No necesitas ingresar clave aquí (tu API Key permanece segura y oculta en Google Apps Script).
+      </div>
       <label class="field-label">Tema o situación deseada</label>
       <input type="text" id="ai-topic-input" class="input" placeholder="Ej. Conflicto en recreo 5° Básico, discriminación, TEA..." />
+      <details style="margin-top:10px;">
+        <summary style="cursor:pointer; font-size:0.8rem; color:var(--muted);">Configuración avanzada: usar API Key local (solo si no usas Apps Script)</summary>
+        <input type="password" id="ai-key-input" class="input" placeholder="AIzaSy... (opcional)" style="margin-top:6px;" />
+      </details>
       <div id="ai-status" style="font-size:0.84rem; color:#fde68a; margin:10px 0;"></div>
       <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
-        <button class="btn" onclick="saveAiKeyOnly()">💾 Guardar y Probar IA</button>
+        <button class="btn" onclick="saveAiKeyOnly()">💾 Probar / Guardar</button>
         <button class="btn btn-purple" id="btn-gen-ai" onclick="generateAiCase()">✨ Crear y Jugar Caso IA</button>
       </div>
     </div>
@@ -821,7 +826,9 @@
     // =====================================================
     // 0. CONFIGURACIÓN PRINCIPAL (EDITABLE PARA GITHUB PAGES)
     // =====================================================
-    // Pega aquí tu URL de Google Apps Script (terminada en /exec) antes de subir a GitHub Pages:
+    // SOLO pega aquí la URL de tu Google Apps Script (terminada en /exec).
+    // NO pongas tu Gemini API Key aquí: guárdala en Podio_Backend_GAS.gs para que
+    // GitHub no la bloquee y todos los docentes tengan Podio + IA activos automáticamente.
     const DEFAULT_CLOUD_ENDPOINT = "https://script.google.com/macros/s/AKfycbzkIsN04QMj288wm6H3Bx0Z9lxPA63pquI_3TffhhNlZ9GfeZHMupFLkCZ8qY449zvf8w/exec";
     const MODERATOR_PIN = "2026";
     const DEFAULT_ROOM = "NSM2026";
@@ -1828,6 +1835,7 @@
       sfxGood();
       document.getElementById("cloud-msg").textContent = "⏳ Guardado. Verificando vínculo con Apps Script...";
       checkCloudConnection(true);
+      checkAiConnection(false);
     }
 
     // =====================================================
@@ -1870,16 +1878,44 @@
     }
 
     async function checkAiConnection(userTriggered = false) {
-      const key = (state.apiKey || "").trim();
+      const endpoint = (state.cloudEndpoint || "").trim();
+      const localKey = (state.apiKey || "").trim();
       const aiMsg = document.getElementById("ai-status");
-      if (!key) {
-        setStatusPill("ai", "", "IA: Sin clave", "No hay Gemini API Key configurada (los 12 casos locales funcionan sin IA).");
-        if (userTriggered && aiMsg) aiMsg.textContent = "ℹ️ Ingresa una Gemini API Key en '✨ Casos IA' para activar la IA.";
+
+      // 1) Prefer secure proxy via Apps Script (API Key stays private on Google server)
+      if (endpoint && !localKey) {
+        setStatusPill("ai", "warn", "IA: Probando...", "Verificando IA vía Google Apps Script...");
+        try {
+          const res = await fetch(`${endpoint}?action=ai_status`);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          if (data && data.ok) {
+            setStatusPill("ai", "ok", "IA: Activa", "Gemini IA operativa vía proxy seguro de Google Apps Script.");
+            if (userTriggered && aiMsg) aiMsg.textContent = "🟢 IA verificada y operativa vía Apps Script (clave protegida).";
+            return true;
+          }
+          if (data && data.configured === false) {
+            setStatusPill("ai", "", "IA: Sin clave GAS", "Pega tu GEMINI_API_KEY dentro de Podio_Backend_GAS.gs.");
+            if (userTriggered && aiMsg) aiMsg.textContent = "ℹ️ Falta pegar GEMINI_API_KEY en tu Apps Script.";
+            return false;
+          }
+          throw new Error("Error Gemini en GAS");
+        } catch (err) {
+          setStatusPill("ai", "err", "IA: Error", "No se pudo verificar la IA desde Apps Script.");
+          if (userTriggered && aiMsg) aiMsg.textContent = "🔴 Error al verificar IA en Apps Script.";
+          return false;
+        }
+      }
+
+      // 2) Fallback: direct local API Key (if user provided one manually)
+      if (!localKey) {
+        setStatusPill("ai", "", "IA: Sin clave", "Vincula Apps Script con GEMINI_API_KEY para activar la IA automáticamente.");
+        if (userTriggered && aiMsg) aiMsg.textContent = "ℹ️ Vincula Apps Script o ingresa una API Key local.";
         return false;
       }
       setStatusPill("ai", "warn", "IA: Probando...", "Verificando conexión con Gemini...");
       try {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash?key=${encodeURIComponent(key)}`);
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash?key=${encodeURIComponent(localKey)}`);
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         if (data && data.name) {
@@ -2174,34 +2210,57 @@
         .map(p => `<details class="proto-card"><summary>Prot. ${p.id} — ${esc(p.nombre)}</summary><p style="font-size:0.8rem; color:#94a3b8; margin:5px 0;"><strong>Marco:</strong> ${esc(p.marco_normativo.join("; "))}</p><ol style="padding-left:18px; font-size:0.85rem;">${p.paso_a_paso.map(s => `<li>${esc(s.replace(/^\d+\.\s*/, ""))}</li>`).join("")}</ol></details>`).join("") || "<p>Sin resultados.</p>";
     }
 
-    function openAiModal() { document.getElementById("ai-key-input").value = state.apiKey || ""; document.getElementById("ai-status").textContent = ""; document.getElementById("modal-ai").classList.add("open"); }
+    function openAiModal() {
+      document.getElementById("ai-key-input").value = state.apiKey || "";
+      document.getElementById("ai-status").textContent = "";
+      document.getElementById("ai-proxy-notice").classList.toggle("hidden", !state.cloudEndpoint);
+      document.getElementById("modal-ai").classList.add("open");
+    }
     function saveAiKeyOnly() {
       state.apiKey = document.getElementById("ai-key-input").value.trim();
       saveState();
-      document.getElementById("ai-status").textContent = "⏳ Clave guardada. Verificando conexión con Gemini...";
+      document.getElementById("ai-status").textContent = "⏳ Verificando conexión con Gemini...";
       checkAiConnection(true);
     }
     async function generateAiCase() {
-      const key = document.getElementById("ai-key-input").value.trim();
-      if (!key) { document.getElementById("ai-status").textContent = "⚠️ Ingresa tu Gemini API Key."; return; }
-      state.apiKey = key; saveState();
+      const localKey = document.getElementById("ai-key-input").value.trim();
+      const endpoint = (state.cloudEndpoint || "").trim();
+      if (!localKey && !endpoint) {
+        document.getElementById("ai-status").textContent = "⚠️ Configura Apps Script (con GEMINI_API_KEY) o ingresa una clave local.";
+        return;
+      }
+      if (localKey) { state.apiKey = localKey; saveState(); }
       const topic = document.getElementById("ai-topic-input").value.trim() || "conflicto de convivencia escolar";
       const btn = document.getElementById("btn-gen-ai"); btn.disabled = true;
       document.getElementById("ai-status").textContent = "⏳ Creando caso interactivo...";
-      const prompt = `Crea 1 caso interactivo de convivencia escolar para Colegio NSM (Quilpué), RICE 2026 + Ley 21.809 (cambio de puesto, aconsejar y advertir consecuencias son medidas formativas; prohibida mediación en delito/vulneración; deber de reportar). Tema: "${topic}". Protocolos: P0..P7. Lugares: sala, pasillo, salaMedia, biblioteca, patio, bano, porteria, online. Devuelve SOLO JSON válido con: place, placeName, cycle, title, student:{name,course,avatar,tag,notes,history:[]}, cast:[], story, protect:{q,options:[{t,s,fb}]}, proto:{answer,partial:[],fb}, act:{q,need:3,options:[{t,ok}],fb}, route:{steps:[],distractor,fb}, rice, law.`;
       try {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
-          method: "POST", headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json" } })
-        });
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        let parsed = null;
+        if (endpoint && !localKey) {
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({ action: "generate_case", topic })
+          });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          if (!data || !data.ok || !data.caseObj) throw new Error(data?.error || "Sin caso");
+          parsed = data.caseObj;
+        } else {
+          const prompt = `Crea 1 caso interactivo de convivencia escolar para Colegio NSM (Quilpué), RICE 2026 + Ley 21.809 (cambio de puesto, aconsejar y advertir consecuencias son medidas formativas; prohibida mediación en delito/vulneración; deber de reportar). Tema: "${topic}". Protocolos: P0..P7. Lugares: sala, pasillo, salaMedia, biblioteca, patio, bano, porteria, online. Devuelve SOLO JSON válido con: place, placeName, cycle, title, student:{name,course,avatar,tag,notes,history:[]}, cast:[], story, protect:{q,options:[{t,s,fb}]}, proto:{answer,partial:[],fb}, act:{q,need:3,options:[{t,ok}],fb}, route:{steps:[],distractor,fb}, rice, law.`;
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(localKey)}`, {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json" } })
+          });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          parsed = JSON.parse((await res.json()).candidates[0].content.parts[0].text);
+        }
         setStatusPill("ai", "ok", "IA: Activa", "Gemini 2.5 Flash operativo.");
-        const parsed = JSON.parse((await res.json()).candidates[0].content.parts[0].text);
         parsed.id = state.cases.length + 1; parsed.isAi = true;
         if (!PROTOCOLS_DECK.some(p => p.code === parsed.proto?.answer)) parsed.proto.answer = "P0";
         state.cases.push(parsed); saveState(); closeModal("modal-ai"); openCase(parsed.id);
-      } catch (e) { document.getElementById("ai-status").textContent = "❌ Error generando caso IA."; }
-      finally { btn.disabled = false; }
+      } catch (e) {
+        document.getElementById("ai-status").textContent = "❌ Error generando caso IA: " + (e.message || "");
+      } finally { btn.disabled = false; }
     }
 
     function openTour() { sfxClick(); document.getElementById("modal-tour").classList.add("open"); }
