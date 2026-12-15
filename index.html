@@ -379,6 +379,19 @@
     .podium-slot.rank-2 .podium-avatar { border-color: #e2e8f0; box-shadow: 0 0 22px rgba(226, 232, 240, 0.4); }
     .podium-slot.rank-3 .podium-avatar { border-color: #d97706; box-shadow: 0 0 22px rgba(217, 119, 6, 0.4); }
     .podium-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .podium-avatars-group {
+      display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+      gap: 6px; margin-bottom: 10px;
+    }
+    .podium-avatars-group .podium-avatar { margin-bottom: 0; }
+    .podium-avatars-group.is-tie .podium-avatar { width: 72px; height: 72px; font-size: 2rem; }
+    .podium-slot.rank-1 .podium-avatars-group.is-tie .podium-avatar { width: 84px; height: 84px; font-size: 2.3rem; }
+    .tie-pill {
+      display: inline-block; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.06em;
+      padding: 2px 8px; border-radius: 999px; margin-bottom: 4px;
+      background: rgba(251, 191, 36, 0.24); border: 1px solid rgba(251, 191, 36, 0.65); color: #fde68a;
+    }
+    .podium-team-entry { margin-bottom: 6px; }
 
     .podium-team-name { font-weight: 800; font-size: 1rem; color: #fff; margin-bottom: 2px; }
     .podium-members { font-size: 0.74rem; color: #cbd5e1; margin-bottom: 8px; max-width: 220px; }
@@ -2042,52 +2055,77 @@
       renderPodiumContents(true);
     }
 
+    function groupByRankTies(teams) {
+      const sorted = [...teams].sort((a, b) => (b.score - a.score) || ((b.solvedCount || 0) - (a.solvedCount || 0)));
+      const groups = [];
+      for (const t of sorted) {
+        const last = groups[groups.length - 1];
+        if (last && last.score === t.score) {
+          last.teams.push(t);
+        } else {
+          groups.push({ rank: groups.length + 1, score: t.score, teams: [t] });
+        }
+      }
+      return groups;
+    }
+
     function renderPodiumContents(celebrate = false) {
       document.getElementById("podium-room-pill").textContent = `SALA ${state.room} · ${state.boardTeams.length} EQUIPO(S)`;
-      const sorted = [...state.boardTeams].sort((a, b) => b.score - a.score);
+      const rankGroups = groupByRankTies(state.boardTeams);
       const cols = document.getElementById("podium-columns");
 
-      if (sorted.length === 0) {
+      if (rankGroups.length === 0) {
         cols.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:40px 10px; color:var(--muted);">⏳ Esperando que los grupos presionen <strong>🚀 Enviar al Podio</strong>...</div>`;
       } else {
-        // Visual order: [2nd, 1st, 3rd]
+        // Visual order: [2nd, 1st, 3rd] — tied teams share the same pedestal
         const order = [
-          { data: sorted[1], rank: 2, medal: "🥈", cls: "pedestal-2" },
-          { data: sorted[0], rank: 1, medal: "🥇", cls: "pedestal-1" },
-          { data: sorted[2], rank: 3, medal: "🥉", cls: "pedestal-3" }
+          { group: rankGroups[1], rank: 2, medal: "🥈", cls: "pedestal-2" },
+          { group: rankGroups[0], rank: 1, medal: "🥇", cls: "pedestal-1" },
+          { group: rankGroups[2], rank: 3, medal: "🥉", cls: "pedestal-3" }
         ];
         cols.innerHTML = order.map(slot => {
-          if (!slot.data) return `<div></div>`;
-          const t = slot.data;
+          if (!slot.group) return `<div></div>`;
+          const g = slot.group;
+          const isTie = g.teams.length > 1;
+          const avatarsHtml = g.teams.map(t => `<div class="podium-avatar" title="${esc(t.name)}">${renderAvatarContent(t.avatar)}</div>`).join("");
+          const namesHtml = g.teams.map(t => `
+            <div class="podium-team-entry">
+              <div class="podium-team-name">${esc(t.name)}</div>
+              ${t.members ? `<div class="podium-members">${esc(t.members)}</div>` : ""}
+            </div>`).join("");
+          const solvedLabel = isTie
+            ? `${g.teams.length} equipos empatados`
+            : `${g.teams[0].solvedCount || 0} casos resueltos`;
           return `
             <div class="podium-slot rank-${slot.rank}">
               ${slot.rank === 1 ? '<div class="crown-float">👑</div>' : ''}
-              <div class="podium-avatar">${renderAvatarContent(t.avatar)}</div>
-              <div class="podium-team-name">${esc(t.name)}</div>
-              <div class="podium-members">${esc(t.members || "")}</div>
+              <div class="podium-avatars-group ${isTie ? 'is-tie' : ''}">${avatarsHtml}</div>
+              ${isTie ? '<span class="tie-pill">⚡ EMPATE</span>' : ''}
+              ${namesHtml}
               <div class="pedestal ${slot.cls}">
                 <div class="pedestal-rank">${slot.medal} #${slot.rank}</div>
-                <div class="pedestal-pts">${t.score} pts</div>
-                <div class="pedestal-sub">${t.solvedCount || 0} casos resueltos</div>
+                <div class="pedestal-pts">${g.score} pts</div>
+                <div class="pedestal-sub">${solvedLabel}</div>
               </div>
             </div>`;
         }).join("");
       }
 
-      // Rest of ranking + gaps
-      const restHtml = sorted.length > 3 ? `
+      // Rest of ranking (4th tier onwards, preserving tied rank numbers)
+      const restGroups = rankGroups.slice(3);
+      const restHtml = restGroups.length ? `
         <h3 style="margin:12px 0 8px;">🏅 Otros Equipos</h3>
-        ${sorted.slice(3).map((t, i) => `
+        ${restGroups.map(g => g.teams.map(t => `
           <div class="norm-box" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
             <div style="display:flex; align-items:center; gap:10px;">
               <div class="avatar-circle">${renderAvatarContent(t.avatar)}</div>
               <div>
-                <strong>#${i + 4} ${esc(t.name)}</strong>
-                <div style="font-size:0.78rem; color:var(--muted);">${esc(t.members || "")}</div>
+                <strong>#${g.rank} ${esc(t.name)}${g.teams.length > 1 ? ' <span class="tie-pill" style="margin-left:6px;">EMPATE</span>' : ''}</strong>
+                <div style="font-size:0.78rem; color:var(--muted);">${esc(t.members || "")} · ${t.solvedCount || 0} casos</div>
               </div>
             </div>
             <div style="font-family:'JetBrains Mono',monospace; font-weight:800; color:#6ee7b7;">${t.score} pts</div>
-          </div>`).join("")}` : "";
+          </div>`).join("")).join("")}` : "";
 
       const byCase = {};
       state.boardReviewLog.forEach(r => {
@@ -2105,7 +2143,7 @@
 
       document.getElementById("podium-rest-body").innerHTML = restHtml + gapsHtml;
 
-      if (celebrate && sorted.length > 0) {
+      if (celebrate && rankGroups.length > 0) {
         sfxFanfare();
         launchConfetti();
       }
@@ -2148,12 +2186,12 @@
     }
 
     function printReport() {
-      const sorted = [...state.boardTeams].sort((a, b) => b.score - a.score);
+      const rankGroups = groupByRankTies(state.boardTeams);
       document.getElementById("print-area").innerHTML = `
         <h1>Reporte Consolidado — Misión Convivencia 2.0 (RICE NSM 2026 & Ley 21.809)</h1>
-        <p>Fecha: ${new Date().toLocaleDateString("es-CL")} · Sala: ${esc(state.room)} · Equipos: ${sorted.length}</p>
+        <p>Fecha: ${new Date().toLocaleDateString("es-CL")} · Sala: ${esc(state.room)} · Equipos: ${state.boardTeams.length}</p>
         <h2>Podio General e Integrantes</h2>
-        ${sorted.map((t, i) => `<p><strong>#${i+1} ${esc(t.name)}:</strong> ${t.score} pts (${t.solvedCount || 0} casos)<br/><small>Integrantes: ${esc(t.members || "No especificados")}</small></p>`).join("")}
+        ${rankGroups.map(g => g.teams.map(t => `<p><strong>#${g.rank}${g.teams.length > 1 ? ' (Empate)' : ''} ${esc(t.name)}:</strong> ${t.score} pts (${t.solvedCount || 0} casos)<br/><small>Integrantes: ${esc(t.members || "No especificados")}</small></p>`).join("")).join("")}
         <h2>Observaciones RICE / Ley 21.809 a Reforzar</h2>
         ${state.boardReviewLog.length ? state.boardReviewLog.map(r => `
           <div style="margin-bottom:8px; border-bottom:1px solid #cbd5e1; padding-bottom:6px;">
